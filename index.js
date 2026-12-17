@@ -1,17 +1,17 @@
 'use strict';
 
 (function (root) {
-  const VERSION = '1.1.0';
+  const VERSION = '1.1.1';
   const validKeep = n => Number.isSafeInteger(n) && n >= 0;
   const ERROR_TEXT = {
     BUSY: 'Đang có một bản xem trước; chờ hoàn tất rồi thử lại.',
     DRAFT_STALE: 'Nguồn đã đổi sau khi xem trước; tạo lại bản xem trước trước khi duyệt.',
     EPOCH_STALE: 'Kết quả đến sau khi đổi chat hoặc nguồn; đã bỏ, không lưu.',
-    STALE: 'Sổ hoặc nguồn không còn khớp; tải lại chat rồi xem trước lại.',
+    STALE: 'Sổ cũ không còn khớp nguồn. Khôi phục tin gốc và persona lúc duyệt sổ, hoặc viết lại phần đã tóm tắt.',
     INVALID_RANGE: 'Khoảng không hợp lệ: số tin bắt đầu từ 0, cần Từ ≤ Đến và không vượt số tin trong chat.',
     INVALID_MODE: 'Chế độ chọn vùng không hợp lệ.',
     NO_NEW_MESSAGES: 'Không có tin mới trong vùng đã chọn.',
-    REQUEST_TOO_LARGE: 'Vùng chọn quá lớn cho một lượt. Chia thành đoạn khoảng 100–200 tin rồi bổ sung dần.',
+    REQUEST_TOO_LARGE: 'Phạm vi vượt giới hạn một lượt. Chọn đoạn nhỏ hơn, nhất là khi tin nhắn chứa HTML hoặc tracker dài.',
     MARKDOWN_TOO_LARGE: 'Sổ vượt 12.000 ký tự hoặc ước lượng 6.000 token.',
     INVALID_MARKDOWN: 'Nội dung sổ không hợp lệ hoặc rỗng.',
     NO_DRAFT: 'Chưa có bản nháp để duyệt.',
@@ -504,7 +504,7 @@
       </div>
     </div>
     <details class="rmx-more"><summary>Quản lý sổ</summary>
-      <p class="rmx-status">Mỗi lượt khoảng 120k token. Sổ tối đa 12.000 ký tự, khoảng 6.000 token. Tắt sổ vẫn giữ nội dung.</p>
+      <p class="rmx-status">Mỗi lượt nhận tối đa khoảng 150k token đầu vào, tùy giới hạn của model. Sổ tối đa 12.000 ký tự, khoảng 6.000 token. Tắt sổ vẫn giữ nội dung.</p>
       <div class="rmx-actions">
         <button type="button" id="rmx-reload">Tải lại chat</button>
         <button type="button" id="rmx-disable">Tắt sổ</button>

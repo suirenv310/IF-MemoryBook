@@ -204,10 +204,47 @@ test('ST: gửi đúng profile, không gửi tin ẩn, chỉ chèn bản đã du
   assert.ok(f.prompt[1]);
   f.ctx.chat[2].is_system = true;
   f.app.beforeGeneration();
-  assert.equal(f.prompt[1], '');
-  assert.equal(f.app.view().status, 'stale');
+  assert.ok(f.prompt[1]);
+  assert.equal(f.app.view().status, 'ready');
   await f.app.clear();
   assert.equal(f.app.view().hasDoc, false);
+});
+
+test('ST: sổ đã duyệt vẫn bổ sung được sau khi /hide rồi tải lại chat', async () => {
+  const f = fixture();
+  await f.app.generate();
+  await f.app.approve();
+  const original = structuredClone(f.ctx.chatMetadata.ifMemoryBook);
+  for (const source of original.sources) f.ctx.chat[source.index].is_system = true;
+  f.ctx.chat.push(
+    { mes: 'Hidden outside the approved note', is_system: true },
+    { mes: 'New question', is_user: true },
+    { mes: 'New reply' },
+  );
+  f.app.refresh();
+  assert.equal(f.app.view().status, 'ready');
+  assert.ok(f.prompt[1]);
+  f.app.setScope({ mode: 'extend', from: 0, to: 7 });
+  await f.app.generate();
+  const data = JSON.parse(f.requests[1][1][1].content);
+  assert.equal(data.markdown, original.markdown);
+  assert.deepEqual(data.oldRanges, [[0, 0], [2, 4]]);
+  assert.deepEqual(data.events.map(event => event.index), [6, 7]);
+  await f.app.approve();
+  assert.deepEqual(f.app.state().doc.sources.slice(0, original.sources.length), original.sources);
+
+  f.ctx.chat[2].is_system = false;
+  f.app.refresh();
+  assert.equal(f.app.view().status, 'ready');
+  f.ctx.chat[2].is_system = true;
+  f.ctx.chat[2].swipe_id++;
+  f.app.refresh();
+  assert.equal(f.app.view().status, 'stale');
+  assert.equal(f.prompt[1], '');
+  f.ctx.chat[2].swipe_id--;
+  f.ctx.chat[2].mes += ' (edited)';
+  f.app.refresh();
+  assert.equal(f.app.view().status, 'stale');
 });
 
 test('ST: ngữ cảnh mới, đổi tên, nhánh trước/sau nguồn, chat tạm và nhóm', async () => {

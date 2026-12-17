@@ -204,6 +204,17 @@ test('gói tin dự kiến vượt 1 MiB bị chặn trước khi lưu', async (
   assert.deepEqual(host.calls, []);
 });
 
+test('chấp nhận đầu vào giữa 120k và 150k token, chặn khi vượt 150k', async () => {
+  const messages = [{ mes: 'A'.repeat(450000) }];
+  const { host, app } = setup({ messages });
+  await app.generate();
+  assert.equal(host.requests.length, 1);
+  messages[0].mes = 'A'.repeat(510000);
+  app.markSourcesChanged();
+  await assert.rejects(app.generate(), { code: 'REQUEST_TOO_LARGE' });
+  assert.equal(host.requests.length, 1);
+});
+
 test('bổ sung vùng dùng sổ đã duyệt làm nguồn trước và chỉ thêm tin thiếu', async () => {
   const { host, app } = setup();
   app.setScope({ mode: 'replace', from: 0, to: 29 });
