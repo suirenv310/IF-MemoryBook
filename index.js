@@ -1,7 +1,7 @@
 'use strict';
 
 (function (root) {
-  const VERSION = '1.1.1';
+  const VERSION = '1.1.2';
   const validKeep = n => Number.isSafeInteger(n) && n >= 0;
   const ERROR_TEXT = {
     BUSY: 'Đang có một bản xem trước; chờ hoàn tất rồi thử lại.',
@@ -45,7 +45,7 @@
     const state = {
       meta: null, scope: null, profiles: [], profileCheck: null, profileId: '',
       doc: null, status: 'empty', plan: null, draft: null, busy: null, notice: null,
-      diagnostic: null, autoHide: true, keepRecent: 10,
+      diagnostic: null, autoHide: true, keepRecent: 10, hideOnApprove: false,
       mode: 'replace', from: null, to: null, exclusions: [],
     };
     let epoch = 0;
@@ -157,6 +157,7 @@
       state.profileId = settings.profileId || '';
       state.autoHide = settings.autoHide !== false;
       state.keepRecent = validKeep(settings.keepRecent) ? settings.keepRecent : 10;
+      state.hideOnApprove = settings.hideOnApprove === true;
       const base = host.getChatMeta();
       state.groupBlocked = base.kind === 'group';
       state.doc = base.chatKey && !state.groupBlocked ? A.sanitizeDoc(host.loadDoc(base.chatKey)) : null;
@@ -202,7 +203,10 @@
     }
 
     function saveSettings() {
-      host.saveSettings({ profileId: state.profileId, autoHide: state.autoHide, keepRecent: state.keepRecent });
+      host.saveSettings({
+        profileId: state.profileId, autoHide: state.autoHide,
+        keepRecent: state.keepRecent, hideOnApprove: state.hideOnApprove,
+      });
     }
 
     function setProfile(id) {
@@ -219,6 +223,13 @@
       if (!validKeep(keepRecent)) throw new TypeError('keepRecent');
       state.autoHide = enabled;
       state.keepRecent = keepRecent;
+      saveSettings();
+      return emit();
+    }
+
+    function setHideOnApprove(enabled) {
+      if (state.busy) throw A.fail('BUSY');
+      state.hideOnApprove = enabled === true;
       saveSettings();
       return emit();
     }
@@ -295,16 +306,32 @@
       return emit();
     }
 
-    async function save(doc, notice) {
+    async function save(doc, notice, hideRows = []) {
       if (state.busy) throw A.fail('BUSY');
       verifySource(state.meta.fingerprint);
+      const { chatKey, owner } = state.meta;
       const token = { epoch, saving: true };
       state.busy = token;
       host.setPrompt('');
       emit();
       try {
-        await host.saveDoc(state.meta.chatKey, doc);
+        await host.saveDoc(chatKey, doc);
         if (token.epoch !== epoch) throw A.fail('EPOCH_STALE');
+        if (hideRows.length) {
+          const { scope, meta } = readSource();
+          if (meta.chatKey !== chatKey || meta.owner !== owner) throw A.fail('EPOCH_STALE');
+          try {
+            if (A.docStatus(doc, scope, meta) !== 'ready') throw A.fail('STALE');
+            await host.hideMessages(chatKey, owner, hideRows);
+            notice = 'Đã duyệt và Hide ' + hideRows.length + ' tin vừa thêm vào sổ.';
+          } catch {
+            notice = 'Đã lưu sổ nhưng chưa Hide đủ tin. Kiểm tra trạng thái từng tin trong chat.';
+          }
+          const current = host.getChatMeta();
+          if (token.epoch !== epoch || current.chatKey !== chatKey || current.owner !== owner) {
+            throw A.fail('EPOCH_STALE');
+          }
+        }
         refresh();
         state.notice = notice;
         return { ok: true, revision: doc?.revision, status: state.status };
@@ -325,7 +352,8 @@
       requireProfile();
       const doc = A.applyManualText(state.doc || A.emptyDoc(), state.plan, draft.markdown, state.meta);
       doc.author = draft.source;
-      return save(doc, 'Đã duyệt. Sổ được đưa vào ngữ cảnh từ lượt tiếp theo.');
+      const hideRows = state.hideOnApprove ? state.plan.selected : [];
+      return save(doc, 'Đã duyệt. Sổ được đưa vào ngữ cảnh từ lượt tiếp theo.', hideRows);
     }
 
     function setEnabled(enabled) {
@@ -341,7 +369,7 @@
     }
 
     return {
-      version: VERSION, refresh, view, subscribe, setProfile, setAutoHide, intercept, setScope, setDraftManual, approve,
+      version: VERSION, refresh, view, subscribe, setProfile, setAutoHide, setHideOnApprove, intercept, setScope, setDraftManual, approve,
       disable: () => setEnabled(false), enable: () => setEnabled(true),
       clear: () => save(null, 'Đã xóa sổ của chat này.'),
       markSourcesChanged, beforeGeneration, refreshProfiles, generate,
@@ -455,6 +483,10 @@
           <label>Giữ <input id="rmx-keepRecent" type="number" min="0" step="1" inputmode="numeric" required> tin gần nhất</label>
         </div>
         <p class="rmx-hint" id="rmx-hideHint">Khi dùng sổ đã duyệt, không gửi lại tin đã phủ cho AI. Tin gốc vẫn hiện trong chat.</p>
+        <div class="rmx-caption rmx-auto">
+          <label><input id="rmx-hideOnApprove" type="checkbox" aria-describedby="rmx-hideOnApproveHint">Hide tin vừa duyệt trong SillyTavern</label>
+        </div>
+        <p class="rmx-hint" id="rmx-hideOnApproveHint">Sau khi lưu sổ, dùng /hide cho tin vừa tóm tắt. Trạng thái ẩn được lưu trong chat và có thể đổi lại bằng /unhide.</p>
         <div class="rmx-caption">Phạm vi <small id="rmx-total"></small></div>
         <div class="rmx-modes" role="radiogroup" aria-label="Cách cập nhật sổ">
           <label class="rmx-mode"><input type="radio" name="rmx-mode" value="replace" id="rmx-replace" checked><span>Viết lại</span></label>
@@ -522,6 +554,7 @@
     const reader = bindReader($);
     const from = $('from'), to = $('to'), profile = $('profile');
     const autoHide = $('autoHide'), keepRecent = $('keepRecent');
+    const hideOnApprove = $('hideOnApprove');
     let pendingRange = false;
     let displayedChat;
     async function run(fn) {
@@ -561,6 +594,8 @@
       profile.value = vm.profileId;
       autoHide.checked = vm.autoHide;
       autoHide.disabled = vm.busy;
+      hideOnApprove.checked = vm.hideOnApprove;
+      hideOnApprove.disabled = vm.busy;
       keepRecent.value = String(vm.keepRecent);
       keepRecent.disabled = vm.busy || !vm.autoHide;
       $('profileHint').textContent = vm.profileOk ? 'Dùng riêng cho ký ức.' : vm.profileText;
@@ -603,6 +638,7 @@
       app.setScope({ mode, from: from.value, to: to.value });
     }
     autoHide.addEventListener('change', () => run(() => app.setAutoHide(autoHide.checked, app.view().keepRecent)));
+    hideOnApprove.addEventListener('change', () => run(() => app.setHideOnApprove(hideOnApprove.checked)));
     keepRecent.addEventListener('change', () => run(() => {
       if (!validKeep(keepRecent.valueAsNumber)) {
         keepRecent.value = String(app.view().keepRecent);
@@ -731,6 +767,25 @@
           if (previous === undefined) delete metadata.ifMemoryBook;
           else metadata.ifMemoryBook = previous;
           throw A.fail('SAVE_FAILED');
+        }
+      },
+      async hideMessages(key, owner, rows) {
+        const expected = new Map(rows.map(row => [row.index, row]));
+        for (const [from, to] of A.ranges(rows)) {
+          const meta = getChatMeta();
+          const c = current();
+          if (meta.chatKey !== key || meta.owner !== owner) throw A.fail('EPOCH_STALE');
+          const actual = A.buildScope(A.readChatMessages(c.chat.slice(from, to + 1))).rows;
+          if (actual.length !== to - from + 1 ||
+              actual.some((row, offset) => row.hidden || row.hash !== expected.get(from + offset)?.hash)) {
+            throw A.fail('STALE');
+          }
+          const range = from === to ? String(from) : from + '-' + to;
+          const result = await c.executeSlashCommandsWithOptions('/hide ' + range, { handleParserErrors: false });
+          if (result?.isAborted || result?.isError ||
+              actual.some((_, offset) => c.chat[from + offset]?.is_system !== true)) {
+            throw A.fail('HIDE_FAILED');
+          }
         }
       },
       setPrompt(text) {

@@ -247,6 +247,60 @@ test('ST: sổ đã duyệt vẫn bổ sung được sau khi /hide rồi tải l
   assert.equal(f.app.view().status, 'stale');
 });
 
+test('ST: tùy chọn Hide sau duyệt lưu sổ trước và chỉ Hide tin mới đã duyệt', async () => {
+  const f = fixture();
+  const commands = [];
+  assert.equal(f.app.view().hideOnApprove, false);
+  f.app.setHideOnApprove(true);
+  f.app.refresh();
+  assert.equal(f.app.view().hideOnApprove, true);
+  f.ctx.executeSlashCommandsWithOptions = async command => {
+    commands.push(command);
+    const [, from, to = from] = command.match(/^\/hide (\d+)(?:-(\d+))?$/);
+    const saved = f.saves.at(-1).ifMemoryBook.sources;
+    for (let index = Number(from); index <= Number(to); index++) {
+      assert.ok(saved.some(source => source.index === index));
+      f.ctx.chat[index].is_system = true;
+    }
+  };
+  const original = structuredClone(f.ctx.chat);
+  await f.app.generate();
+  assert.deepEqual(commands, []);
+  assert.deepEqual(f.ctx.chat, original);
+  await f.app.approve();
+  assert.deepEqual(commands, ['/hide 0', '/hide 2-4']);
+  assert.equal(f.app.view().status, 'ready');
+  assert.ok(f.prompt[1]);
+
+  f.ctx.chat.push({ mes: 'New question', is_user: true }, { mes: 'New reply' });
+  f.app.markSourcesChanged();
+  await f.app.generate();
+  await f.app.approve();
+  assert.deepEqual(commands, ['/hide 0', '/hide 2-4', '/hide 5-6']);
+  assert.equal(f.app.view().status, 'ready');
+});
+
+test('ST: lưu lỗi không Hide, Hide lỗi vẫn giữ sổ đã duyệt', async () => {
+  const f = fixture();
+  let attempted = 0;
+  const saveMetadata = f.ctx.saveMetadata;
+  f.ctx.saveMetadata = async () => { throw new Error('Save failed'); };
+  f.ctx.executeSlashCommandsWithOptions = async () => {
+    attempted++;
+    throw new Error('Hide failed');
+  };
+  f.app.setHideOnApprove(true);
+  await f.app.generate();
+  await assert.rejects(f.app.approve(), { code: 'SAVE_FAILED' });
+  assert.equal(attempted, 0);
+  f.ctx.saveMetadata = saveMetadata;
+  await f.app.approve();
+  assert.equal(attempted, 1);
+  assert.equal(f.app.view().status, 'ready');
+  assert.match(f.app.view().notes.join(' '), /chưa Hide đủ/);
+  assert.equal(f.saves.length, 1);
+});
+
 test('ST: ngữ cảnh mới, đổi tên, nhánh trước/sau nguồn, chat tạm và nhóm', async () => {
   const f = fixture();
   await f.app.generate();

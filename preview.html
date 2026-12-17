@@ -194,6 +194,10 @@
           <label>Giữ <input id="keepRecent" type="number" min="0" step="1" inputmode="numeric" required> tin gần nhất</label>
         </div>
         <p class="rmx-hint" id="hideHint">Khi dùng sổ đã duyệt, không gửi lại tin đã phủ cho AI. Tin gốc vẫn hiện trong chat.</p>
+        <div class="rmx-caption rmx-auto">
+          <label><input id="hideOnApprove" type="checkbox" aria-describedby="hideOnApproveHint">Hide tin vừa duyệt trong SillyTavern</label>
+        </div>
+        <p class="rmx-hint" id="hideOnApproveHint">Sau khi lưu sổ, dùng /hide cho tin vừa tóm tắt. Trạng thái ẩn được lưu trong chat và có thể đổi lại bằng /unhide.</p>
         <div class="rmx-caption">Phạm vi <small id="total">61 tin</small></div>
         <div class="rmx-modes" role="radiogroup" aria-label="Cách cập nhật sổ">
           <label class="rmx-mode"><input type="radio" name="mode" value="replace" id="replace" checked><span>Viết lại</span></label>
