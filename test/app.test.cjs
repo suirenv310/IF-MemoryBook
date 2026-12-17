@@ -204,15 +204,35 @@ test('gói tin dự kiến vượt 1 MiB bị chặn trước khi lưu', async (
   assert.deepEqual(host.calls, []);
 });
 
-test('chấp nhận đầu vào giữa 120k và 150k token, chặn khi vượt 150k', async () => {
+test('áp dụng trần 120k, 150k và giá trị tự nhập; nhớ cấu hình sau tải lại', async () => {
   const messages = [{ mes: 'A'.repeat(450000) }];
   const { host, app } = setup({ messages });
+  assert.equal(app.view().requestTokenMode, '150000');
+  app.setRequestTokenLimit('120000');
+  await assert.rejects(app.generate(), { code: 'REQUEST_TOO_LARGE' });
+  assert.equal(host.requests.length, 0);
+  app.setRequestTokenLimit('150000');
   await app.generate();
   assert.equal(host.requests.length, 1);
   messages[0].mes = 'A'.repeat(510000);
   app.markSourcesChanged();
   await assert.rejects(app.generate(), { code: 'REQUEST_TOO_LARGE' });
   assert.equal(host.requests.length, 1);
+  for (const invalid of [0, -1, 1.5, NaN, Infinity]) {
+    assert.throws(() => app.setRequestTokenLimit('custom', invalid), { code: 'INVALID_TOKEN_LIMIT' });
+  }
+  app.setRequestTokenLimit('custom', 180000);
+  app.refresh();
+  assert.equal(app.view().requestTokenMode, 'custom');
+  assert.equal(app.view().customRequestTokens, 180000);
+  await app.generate();
+  assert.equal(host.requests.length, 2);
+  app.setRequestTokenLimit('120000');
+  app.setRequestTokenLimit('custom');
+  assert.equal(app.view().customRequestTokens, 180000);
+  app.setRequestTokenLimit('custom', 100000);
+  await assert.rejects(app.generate(), { code: 'REQUEST_TOO_LARGE' });
+  assert.equal(host.requests.length, 2);
 });
 
 test('bổ sung vùng dùng sổ đã duyệt làm nguồn trước và chỉ thêm tin thiếu', async () => {

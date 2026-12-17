@@ -189,6 +189,19 @@
           </select>
         </label>
         <p class="rmx-hint" id="profileHint"></p>
+        <label class="rmx-field" for="requestTokenMode">Giới hạn token đầu vào
+          <select id="requestTokenMode" aria-describedby="requestTokenHint">
+            <option value="120000">120k</option>
+            <option value="150000" selected>150k</option>
+            <option value="custom">Tự nhập</option>
+          </select>
+        </label>
+        <div id="customRequestTokenField" hidden>
+          <label class="rmx-field" for="customRequestTokens">Số token tối đa
+            <input id="customRequestTokens" type="number" min="1" step="1" inputmode="numeric" value="150000" required>
+          </label>
+        </div>
+        <p class="rmx-hint" id="requestTokenHint">Ước lượng trước khi gửi. Model của profile có giới hạn ngữ cảnh riêng.</p>
         <div class="rmx-caption rmx-auto">
           <label><input id="autoHide" type="checkbox" aria-describedby="hideHint">Auto Hide</label>
           <label>Giữ <input id="keepRecent" type="number" min="0" step="1" inputmode="numeric" required> tin gần nhất</label>
@@ -247,7 +260,7 @@
       </div>
     </div>
     <details class="rmx-more"><summary>Quản lý sổ</summary>
-      <p class="rmx-status">Mỗi lượt nhận tối đa khoảng 150k token đầu vào, tùy giới hạn của model. Sổ tối đa 12.000 ký tự, khoảng 6.000 token. Tắt sổ vẫn giữ nội dung.</p>
+      <p class="rmx-status">Sổ tối đa 12.000 ký tự, khoảng 6.000 token. Tắt sổ vẫn giữ nội dung.</p>
       <div class="rmx-actions">
         <button type="button" id="reload">Tải lại mẫu</button>
         <button type="button" id="disable">Tắt sổ</button>
@@ -740,6 +753,9 @@
   });
 
   $('autoHide').checked = true;
+  $('requestTokenMode').addEventListener('change', function () {
+    $('customRequestTokenField').hidden = $('requestTokenMode').value !== 'custom';
+  });
   var keepRecent = 10;
   $('keepRecent').value = String(keepRecent);
   $('autoHide').addEventListener('change', function () {

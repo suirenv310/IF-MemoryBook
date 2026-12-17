@@ -1,8 +1,11 @@
 'use strict';
 
 (function (root) {
-  const VERSION = '1.1.2';
+  const VERSION = '1.1.3';
   const validKeep = n => Number.isSafeInteger(n) && n >= 0;
+  const validTokenMode = mode => ['120000', '150000', 'custom'].includes(mode);
+  const validTokenCount = n => Number.isSafeInteger(n) && n > 0;
+  const formatTokens = new Intl.NumberFormat('vi-VN');
   const ERROR_TEXT = {
     BUSY: 'Đang có một bản xem trước; chờ hoàn tất rồi thử lại.',
     DRAFT_STALE: 'Nguồn đã đổi sau khi xem trước; tạo lại bản xem trước trước khi duyệt.',
@@ -11,6 +14,7 @@
     INVALID_RANGE: 'Khoảng không hợp lệ: số tin bắt đầu từ 0, cần Từ ≤ Đến và không vượt số tin trong chat.',
     INVALID_MODE: 'Chế độ chọn vùng không hợp lệ.',
     NO_NEW_MESSAGES: 'Không có tin mới trong vùng đã chọn.',
+    INVALID_TOKEN_LIMIT: 'Nhập giới hạn token là một số nguyên lớn hơn 0.',
     REQUEST_TOO_LARGE: 'Phạm vi vượt giới hạn một lượt. Chọn đoạn nhỏ hơn, nhất là khi tin nhắn chứa HTML hoặc tracker dài.',
     MARKDOWN_TOO_LARGE: 'Sổ vượt 12.000 ký tự hoặc ước lượng 6.000 token.',
     INVALID_MARKDOWN: 'Nội dung sổ không hợp lệ hoặc rỗng.',
@@ -41,11 +45,13 @@
 
   function createApp(host) {
     const A = loadAdapter();
+    const defaultTokenMode = String(A.LIMITS.defaultRequestTokens);
     const listeners = new Set();
     const state = {
       meta: null, scope: null, profiles: [], profileCheck: null, profileId: '',
       doc: null, status: 'empty', plan: null, draft: null, busy: null, notice: null,
       diagnostic: null, autoHide: true, keepRecent: 10, hideOnApprove: false,
+      requestTokenMode: defaultTokenMode, customRequestTokens: A.LIMITS.defaultRequestTokens,
       mode: 'replace', from: null, to: null, exclusions: [],
     };
     let epoch = 0;
@@ -158,6 +164,9 @@
       state.autoHide = settings.autoHide !== false;
       state.keepRecent = validKeep(settings.keepRecent) ? settings.keepRecent : 10;
       state.hideOnApprove = settings.hideOnApprove === true;
+      state.requestTokenMode = validTokenMode(settings.requestTokenMode) ? settings.requestTokenMode : defaultTokenMode;
+      state.customRequestTokens = validTokenCount(settings.customRequestTokens)
+        ? settings.customRequestTokens : A.LIMITS.defaultRequestTokens;
       const base = host.getChatMeta();
       state.groupBlocked = base.kind === 'group';
       state.doc = base.chatKey && !state.groupBlocked ? A.sanitizeDoc(host.loadDoc(base.chatKey)) : null;
@@ -206,6 +215,7 @@
       host.saveSettings({
         profileId: state.profileId, autoHide: state.autoHide,
         keepRecent: state.keepRecent, hideOnApprove: state.hideOnApprove,
+        requestTokenMode: state.requestTokenMode, customRequestTokens: state.customRequestTokens,
       });
     }
 
@@ -230,6 +240,15 @@
     function setHideOnApprove(enabled) {
       if (state.busy) throw A.fail('BUSY');
       state.hideOnApprove = enabled === true;
+      saveSettings();
+      return emit();
+    }
+
+    function setRequestTokenLimit(mode, customTokens = state.customRequestTokens) {
+      if (state.busy) throw A.fail('BUSY');
+      if (!validTokenMode(mode) || !validTokenCount(customTokens)) throw A.fail('INVALID_TOKEN_LIMIT');
+      state.requestTokenMode = mode;
+      state.customRequestTokens = customTokens;
       saveSettings();
       return emit();
     }
@@ -263,7 +282,14 @@
       const plan = A.planSelection(state.scope, state, extend ? state.doc.sources : []);
       const request = A.planRequest({ plan, meta: state.meta, markdown: extend ? state.doc.markdown : '' });
       if (request.bytes > A.LIMITS.sourceBytes || plan.eventCount > 512) throw A.fail('REQUEST_TOO_LARGE');
-      if (request.estimatedTokens > A.LIMITS.requestTokens) throw A.fail('REQUEST_TOO_LARGE');
+      const requestTokenLimit = state.requestTokenMode === 'custom'
+        ? state.customRequestTokens : Number(state.requestTokenMode);
+      if (request.estimatedTokens > requestTokenLimit) {
+        const error = A.fail('REQUEST_TOO_LARGE');
+        error.detail = 'Vùng chọn cần khoảng ' + formatTokens.format(request.estimatedTokens)
+          + ' token đầu vào, vượt giới hạn ' + formatTokens.format(requestTokenLimit) + '.';
+        throw error;
+      }
       const token = { epoch, controller: new AbortController() };
       const { profileId } = state;
       const { fingerprint } = state.meta;
@@ -370,6 +396,7 @@
 
     return {
       version: VERSION, refresh, view, subscribe, setProfile, setAutoHide, setHideOnApprove, intercept, setScope, setDraftManual, approve,
+      setRequestTokenLimit,
       disable: () => setEnabled(false), enable: () => setEnabled(true),
       clear: () => save(null, 'Đã xóa sổ của chat này.'),
       markSourcesChanged, beforeGeneration, refreshProfiles, generate,
@@ -478,6 +505,19 @@
           <select id="rmx-profile" aria-describedby="rmx-profileHint"></select>
         </label>
         <p class="rmx-hint" id="rmx-profileHint"></p>
+        <label class="rmx-field" for="rmx-requestTokenMode">Giới hạn token đầu vào
+          <select id="rmx-requestTokenMode" aria-describedby="rmx-requestTokenHint">
+            <option value="120000">120k</option>
+            <option value="150000" selected>150k</option>
+            <option value="custom">Tự nhập</option>
+          </select>
+        </label>
+        <div id="rmx-customRequestTokenField" hidden>
+          <label class="rmx-field" for="rmx-customRequestTokens">Số token tối đa
+            <input id="rmx-customRequestTokens" type="number" min="1" step="1" inputmode="numeric" required>
+          </label>
+        </div>
+        <p class="rmx-hint" id="rmx-requestTokenHint">Ước lượng trước khi gửi. Model của profile có giới hạn ngữ cảnh riêng.</p>
         <div class="rmx-caption rmx-auto">
           <label><input id="rmx-autoHide" type="checkbox" aria-describedby="rmx-hideHint">Auto Hide</label>
           <label>Giữ <input id="rmx-keepRecent" type="number" min="0" step="1" inputmode="numeric" required> tin gần nhất</label>
@@ -536,7 +576,7 @@
       </div>
     </div>
     <details class="rmx-more"><summary>Quản lý sổ</summary>
-      <p class="rmx-status">Mỗi lượt nhận tối đa khoảng 150k token đầu vào, tùy giới hạn của model. Sổ tối đa 12.000 ký tự, khoảng 6.000 token. Tắt sổ vẫn giữ nội dung.</p>
+      <p class="rmx-status">Sổ tối đa 12.000 ký tự, khoảng 6.000 token. Tắt sổ vẫn giữ nội dung.</p>
       <div class="rmx-actions">
         <button type="button" id="rmx-reload">Tải lại chat</button>
         <button type="button" id="rmx-disable">Tắt sổ</button>
@@ -555,13 +595,14 @@
     const from = $('from'), to = $('to'), profile = $('profile');
     const autoHide = $('autoHide'), keepRecent = $('keepRecent');
     const hideOnApprove = $('hideOnApprove');
+    const requestTokenMode = $('requestTokenMode'), customRequestTokens = $('customRequestTokens');
     let pendingRange = false;
     let displayedChat;
     async function run(fn) {
       $('error').hidden = true;
       try { await fn(); } catch (err) {
         if (err.code === 'EPOCH_STALE') return;
-        $('error').textContent = ERROR_TEXT[err.code] || err.message || 'Không thể cập nhật sổ.';
+        $('error').textContent = err.detail || ERROR_TEXT[err.code] || err.message || 'Không thể cập nhật sổ.';
         $('error').hidden = false;
       }
     }
@@ -592,6 +633,11 @@
         for (const p of vm.profileOptions) profile.append(new Option(p.label, p.id));
       }
       profile.value = vm.profileId;
+      requestTokenMode.value = vm.requestTokenMode;
+      requestTokenMode.disabled = vm.busy;
+      $('customRequestTokenField').hidden = vm.requestTokenMode !== 'custom';
+      customRequestTokens.value = String(vm.customRequestTokens);
+      customRequestTokens.disabled = vm.busy || vm.requestTokenMode !== 'custom';
       autoHide.checked = vm.autoHide;
       autoHide.disabled = vm.busy;
       hideOnApprove.checked = vm.hideOnApprove;
@@ -638,6 +684,9 @@
       app.setScope({ mode, from: from.value, to: to.value });
     }
     autoHide.addEventListener('change', () => run(() => app.setAutoHide(autoHide.checked, app.view().keepRecent)));
+    requestTokenMode.addEventListener('change', () => run(() => app.setRequestTokenLimit(requestTokenMode.value)));
+    customRequestTokens.addEventListener('change', () => run(() =>
+      app.setRequestTokenLimit('custom', customRequestTokens.valueAsNumber)));
     hideOnApprove.addEventListener('change', () => run(() => app.setHideOnApprove(hideOnApprove.checked)));
     keepRecent.addEventListener('change', () => run(() => {
       if (!validKeep(keepRecent.valueAsNumber)) {
@@ -662,6 +711,9 @@
     $('applyScope').addEventListener('click', () => run(() => { if (discard()) applyScope(); }));
     $('generate').addEventListener('click', () => run(async () => {
       if (!discard()) return;
+      if (requestTokenMode.value === 'custom' && !validTokenCount(customRequestTokens.valueAsNumber)) {
+        throw A.fail('INVALID_TOKEN_LIMIT');
+      }
       if (pendingRange) applyScope();
       reader.finish();
       await app.generate();
